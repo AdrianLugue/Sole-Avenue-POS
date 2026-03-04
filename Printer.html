@@ -486,6 +486,7 @@
       const tendered = Number(txn.tendered) || 0;
       const voucher = Number(txn.voucher) || 0;
       const credit = Number(txn.credit) || 0;
+      const changeDue = Number(txn.changeDue) || 0;
       const discount = Math.abs(Number(txn.discount) || 0);
       const total = tendered + voucher + credit - discount;
 
@@ -502,6 +503,8 @@
       if (credit) push(_line(_twoCol("Store credit", formatPrice(credit))));
       if (discount)
         push(_line(_twoCol("Discount", "-" + formatPrice(discount))));
+      if (changeDue > 0)
+        push(_line(_twoCol("Change", "-" + formatPrice(changeDue))));
 
       push(_CMD_BOLD_ON);
       push(_line(_twoCol("TOTAL", formatPrice(Math.abs(total)))));
@@ -545,6 +548,21 @@
     }
     if (hasCustomer) push(_line(_DIV));
 
+    // STAFF PURCHASE SIGNATURES
+    if (_isStaff) {
+      push(_CMD_CENTER);
+      push(_line("Employee:"));
+      push(_line(""));
+      push(_line("_".repeat(_W)));
+      push(_line(""));
+      push(_line("Approver:"));
+      push(_line(""));
+      push(_line("_".repeat(_W)));
+      push(_line(""));
+      push(_CMD_LEFT);
+      push(_line(_DIV));
+    }
+
     // FOOTER
     push(_CMD_CENTER);
     push(_line("Thank you for shopping!"));
@@ -578,7 +596,7 @@
 
     push(_CMD_INIT);
     push(_CMD_FONT_B);
-    push(_CMD_CENTER, _CMD_BOLD_ON);
+    push(_CMD_CENTER, _CMD_BOLD_OFF);
     push(_line("ORDER SLIP"));
     push(_CMD_BOLD_OFF, _CMD_LEFT);
     push(_line(_divOS));
@@ -594,9 +612,7 @@
     );
     push(_line(_divOS));
 
-    push(_CMD_BOLD_ON);
     push(_line(_osRow("INV#", "SKU / PRODUCT CODE", "SIZE")));
-    push(_CMD_BOLD_OFF);
     push(_line(_divOS));
 
     (txn.items || []).forEach(function (item) {
@@ -656,12 +672,456 @@
     }
   }
 
+  // ── Mobile detection ─────────────────────────────────────────────────────────
+
+  function _isMobile() {
+    return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  }
+
+  // ── Plain-text receipt builder (for mobile share / copy-paste) ───────────────
+
+  function _buildReceiptText(txn) {
+    // Plain-text receipt — always use _W (32 chars), no Font B / no _WS.
+    const lines = [];
+    const W = _W; // 32
+
+    function line(s) {
+      lines.push(String(s == null ? "" : s));
+    }
+    function blank() {
+      lines.push("");
+    }
+    function div() {
+      lines.push(_DIV);
+    }
+    function centre(s) {
+      s = String(s || "");
+      if (s.length >= W) {
+        lines.push(s);
+        return;
+      }
+      const pad = Math.floor((W - s.length) / 2);
+      lines.push(" ".repeat(pad) + s);
+    }
+    function twoCol(l, r) {
+      l = String(l || "");
+      r = String(r || "");
+      const maxL = W - r.length - 2;
+      if (l.length > maxL) l = l.substring(0, maxL);
+      return l + " ".repeat(Math.max(2, W - l.length - r.length)) + r;
+    }
+    function wrapField(label, value) {
+      const avail = W - label.length;
+      const indent = " ".repeat(label.length);
+      let rem = String(value),
+        first = true;
+      while (rem.length > 0) {
+        const chunk = rem.substring(0, avail);
+        rem = rem.substring(avail).trimStart();
+        lines.push((first ? label : indent) + chunk);
+        first = false;
+      }
+    }
+    function pushField(label, value) {
+      if (!value || value === "--") return;
+      wrapField(label, value);
+    }
+
+    // ── HEADER ──
+    centre("SOLE AVENUE");
+    centre("Sneakers & Lifestyle");
+    centre("Est. 2014");
+    div();
+
+    const _txnType = (txn.type || "REGULAR").toUpperCase().replace(/_/g, " ");
+    const _isNegAdj = ["ADJUSTMENTS", "PRODUCT LOAN", "STAFF UNIFORM"].includes(
+      _txnType,
+    );
+    const _isStaff = _txnType === "STAFF PURCHASE";
+    if (_txnType !== "REGULAR") {
+      centre(_txnType);
+      blank();
+    }
+
+    const receiptDisplay = txn.receipt
+      ? String(txn.receipt).replace(/^0+(\d)/, "$1")
+      : "--";
+    line("Receipt : " + receiptDisplay);
+    line("Date    : " + (txn.date ? formatDateTime(new Date(txn.date)) : "--"));
+    line("Sold by : " + (txn.soldBy || "--"));
+    if (txn.si && txn.si !== "--") line("SI #    : " + txn.si);
+    if (txn.platform && txn.platform !== "--")
+      line("Platform: " + txn.platform);
+    div();
+
+    // ── ITEMS ── (all at W=32, no Font B)
+    line(twoCol("ITEM", "PRICE"));
+    div();
+    (txn.items || []).forEach(function (item) {
+      const rawDesc =
+        item.desc && item.desc !== "--" ? item.desc : item.inv || "--";
+      const rowType = (item.rowType || "").toUpperCase();
+      const prefix =
+        rowType === "RETURN"
+          ? "[RET] "
+          : rowType === "EXCHANGE"
+            ? "[EXC] "
+            : "";
+      const desc = prefix + rawDesc;
+      const absPrice = formatPrice(Math.abs(item.price || 0));
+      const price = rowType === "RETURN" ? "-" + absPrice : absPrice;
+      if (desc.length <= W - price.length - 2) {
+        line(twoCol(desc, price));
+      } else {
+        // Description too long — print name first, price right-aligned on next line
+        line(desc.substring(0, W));
+        const ov = desc.substring(W);
+        if (ov) line("  " + ov.substring(0, W - 2));
+        line(" ".repeat(W - price.length) + price);
+      }
+      const details = [item.color, item.size, item.gender]
+        .filter(function (v) {
+          return v && v !== "--";
+        })
+        .join(" / ");
+      if (details) line("  " + details.substring(0, W - 2));
+    });
+    div();
+
+    // ── PAYMENT ──
+    if (!_isNegAdj) {
+      const tendered = Number(txn.tendered) || 0;
+      const voucher = Number(txn.voucher) || 0;
+      const credit = Number(txn.credit) || 0;
+      const changeDue = Number(txn.changeDue) || 0;
+      const discount = Math.abs(Number(txn.discount) || 0);
+      const total = tendered + voucher + credit - discount;
+      if (tendered)
+        line(
+          twoCol(
+            tendered < 0 ? "Refund" : "Cash",
+            formatPrice(Math.abs(tendered)),
+          ),
+        );
+      if (voucher) line(twoCol("Voucher", formatPrice(voucher)));
+      if (credit) line(twoCol("Store credit", formatPrice(credit)));
+      if (discount) line(twoCol("Discount", "-" + formatPrice(discount)));
+      if (changeDue > 0) line(twoCol("Change", "-" + formatPrice(changeDue)));
+      line(twoCol("TOTAL", formatPrice(Math.abs(total))));
+      pushField(
+        "Payment : ",
+        txn.payType ? String(txn.payType).replace(/_/g, " ") : null,
+      );
+      pushField("Mode    : ", txn.payMode);
+      pushField("Bank    : ", txn.bank);
+      pushField("Network : ", txn.network);
+      pushField("Acctd   : ", txn.accounted);
+      div();
+    }
+
+    // ── CUSTOMER / EMPLOYEE ──
+    const _custLabel = _isStaff ? "Employee" : "Customer";
+    const _srcLabel = _isStaff ? "Emp.ID  " : "Source  ";
+    var hasCust = false;
+    if (txn.custName && txn.custName !== "--") {
+      wrapField(_custLabel + ": ", txn.custName);
+      hasCust = true;
+    }
+    if (txn.custAddr && txn.custAddr !== "--") {
+      wrapField("Address : ", txn.custAddr);
+      hasCust = true;
+    }
+    if (txn.contact && txn.contact !== "--") {
+      wrapField("Contact : ", txn.contact);
+      hasCust = true;
+    }
+    if (txn.source && txn.source !== "--") {
+      wrapField(_srcLabel + ": ", txn.source);
+      hasCust = true;
+    }
+    if (txn.remarks && txn.remarks !== "--") {
+      wrapField("Note    : ", txn.remarks);
+      hasCust = true;
+    }
+    if (hasCust) div();
+
+    // ── STAFF PURCHASE SIGNATURES ──
+    if (_isStaff) {
+      centre("Employee:");
+      blank();
+      line("_".repeat(W));
+      blank();
+      centre("Approver:");
+      blank();
+      line("_".repeat(W));
+      blank();
+      div();
+    }
+
+    // ── FOOTER ──
+    centre("Thank you for shopping!");
+    centre("Please come again :)");
+    blank();
+    return lines.join("\n");
+  }
+
+  // ── Plain-text order slip builder (32-col, for mobile) ──────────────────────
+
+  function _buildOrderSlipText(txn) {
+    const W = _W; // 32
+    const lines = [];
+    function line(s) {
+      lines.push(String(s == null ? "" : s));
+    }
+    function div() {
+      lines.push(_DIV);
+    }
+    function centre(s) {
+      s = String(s || "");
+      if (s.length >= W) {
+        lines.push(s);
+        return;
+      }
+      const pad = Math.floor((W - s.length) / 2);
+      lines.push(" ".repeat(pad) + s);
+    }
+    // 32-col item row: INV(6) + SKU(16) + SIZE(10)
+    function osRow(inv, sku, size) {
+      inv = String(inv || "")
+        .substring(0, 6)
+        .padEnd(6);
+      sku = String(sku || "")
+        .substring(0, 16)
+        .padEnd(16);
+      size = String(size || "").substring(0, 10);
+      return inv + sku + size;
+    }
+
+    centre("ORDER SLIP");
+    div();
+
+    const receiptDisplay = txn.receipt
+      ? String(txn.receipt).replace(/^0+(\d)/, "$1")
+      : "--";
+    line("Order # : " + receiptDisplay);
+    line("Date    : " + (txn.date ? formatDateTime(new Date(txn.date)) : "--"));
+    div();
+
+    line(osRow("INV#", "SKU / PRODUCT CODE", "SIZE"));
+    div();
+    (txn.items || []).forEach(function (item) {
+      line(osRow(item.inv, item.sku, item.size));
+    });
+    div();
+
+    return lines.join("\n");
+  }
+
+  // ── Mobile share / copy-paste fallback ──────────────────────────────────────
+
+  async function mobilePrintReceipt(txn) {
+    if (!txn) {
+      showToast("No transaction data.", "warning");
+      return;
+    }
+    const receiptText = _buildReceiptText(txn);
+    const receiptDisplay = txn.receipt
+      ? String(txn.receipt).replace(/^0+(\d)/, "$1")
+      : "Receipt";
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: "Receipt #" + receiptDisplay + " \u2013 Sole Avenue",
+          text: receiptText,
+        });
+      } catch (e) {
+        if (e && e.name !== "AbortError")
+          _mobilePrintFallback(receiptText, null);
+      }
+    } else {
+      _mobilePrintFallback(receiptText, null);
+    }
+  }
+
+  async function mobileShareOrderSlip(txn) {
+    if (!txn) {
+      showToast("No transaction data.", "warning");
+      return;
+    }
+    const slipText = _buildOrderSlipText(txn);
+    const receiptDisplay = txn.receipt
+      ? String(txn.receipt).replace(/^0+(\d)/, "$1")
+      : "Receipt";
+
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: "Order Slip #" + receiptDisplay + " \u2013 Sole Avenue",
+          text: slipText,
+        });
+      } catch (e) {
+        if (e && e.name !== "AbortError") _mobilePrintFallback(null, slipText);
+      }
+    } else {
+      _mobilePrintFallback(null, slipText);
+    }
+  }
+
+  // Two-tab copy modal: Receipt tab + Order Slip tab
+  // Also tries share API first if available (for when sequential share fails)
+  async function _mobilePrintFallback(receiptText, slipText) {
+    const tabs = [];
+    if (receiptText) tabs.push({ label: "Receipt", text: receiptText });
+    if (slipText) tabs.push({ label: "Order Slip", text: slipText });
+    if (!tabs.length) return;
+
+    // If share API available, try one more time with combined content
+    if (navigator.share && receiptText && slipText) {
+      const combined =
+        receiptText + "\n\n" + "=".repeat(_W) + "\n\n" + slipText;
+      try {
+        await navigator.share({
+          title: "Receipt + Order Slip \u2013 Sole Avenue",
+          text: combined,
+        });
+        return; // Success — no need for copy modal
+      } catch (e) {
+        // Share failed or cancelled — proceed to copy modal below
+      }
+    } else if (navigator.share && tabs.length === 1) {
+      // Only one document — try sharing it alone
+      try {
+        await navigator.share({
+          title: tabs[0].label + " \u2013 Sole Avenue",
+          text: tabs[0].text,
+        });
+        return;
+      } catch (e) {
+        // Share failed — proceed to copy modal
+      }
+    }
+
+    // ── Copy modal as final fallback ──
+    let activeTab = 0;
+
+    const overlay = document.createElement("div");
+    overlay.style.cssText =
+      "position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:9999;" +
+      "display:flex;align-items:center;justify-content:center;padding:1rem;";
+
+    const box = document.createElement("div");
+    box.style.cssText =
+      "background:white;border-radius:0.75rem;padding:1.25rem;width:100%;" +
+      "max-width:420px;max-height:80vh;display:flex;flex-direction:column;gap:0.75rem;";
+
+    // Tab bar (only shown when both tabs exist)
+    const tabBar = document.createElement("div");
+    tabBar.style.cssText =
+      "display:flex;gap:0.25rem;" + (tabs.length < 2 ? "display:none;" : "");
+
+    function makeTab(idx) {
+      const btn = document.createElement("button");
+      btn.textContent = tabs[idx].label;
+      btn.style.cssText =
+        "flex:1;padding:0.4rem 0.5rem;border-radius:0.4rem;font-size:0.8rem;font-weight:600;" +
+        "border:1px solid #e5e7eb;cursor:pointer;transition:background 0.15s;";
+      btn.dataset.tabIdx = idx;
+      return btn;
+    }
+
+    const tabBtns = tabs.map(function (_, i) {
+      return makeTab(i);
+    });
+    tabBtns.forEach(function (b) {
+      tabBar.appendChild(b);
+    });
+
+    const title = document.createElement("p");
+    title.style.cssText =
+      "font-weight:600;font-size:0.9rem;color:#111;margin:0;";
+
+    const hint = document.createElement("p");
+    hint.style.cssText = "font-size:0.75rem;color:#6b7280;margin:0;";
+
+    const ta = document.createElement("textarea");
+    ta.readOnly = true;
+    ta.style.cssText =
+      "width:100%;flex:1;min-height:220px;font-family:monospace;font-size:0.7rem;" +
+      "border:1px solid #e5e7eb;border-radius:0.5rem;padding:0.5rem;resize:none;";
+
+    const btnRow = document.createElement("div");
+    btnRow.style.cssText = "display:flex;gap:0.5rem;";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.textContent = "Copy";
+    copyBtn.style.cssText =
+      "flex:1;padding:0.6rem;border-radius:0.5rem;background:#1e1e1e;color:white;" +
+      "font-size:0.875rem;font-weight:600;border:none;cursor:pointer;";
+    copyBtn.onclick = function () {
+      ta.select();
+      document.execCommand("copy");
+      copyBtn.textContent = "Copied!";
+      setTimeout(function () {
+        copyBtn.textContent = "Copy";
+      }, 1500);
+    };
+
+    const closeBtn = document.createElement("button");
+    closeBtn.textContent = "Close";
+    closeBtn.style.cssText =
+      "flex:1;padding:0.6rem;border-radius:0.5rem;background:white;color:#6b7280;" +
+      "font-size:0.875rem;border:1px solid #e5e7eb;cursor:pointer;";
+    closeBtn.onclick = function () {
+      overlay.remove();
+    };
+
+    function switchTab(idx) {
+      activeTab = idx;
+      tabBtns.forEach(function (b, i) {
+        b.style.background = i === idx ? "#1e1e1e" : "white";
+        b.style.color = i === idx ? "white" : "#374151";
+      });
+      title.textContent = tabs[idx].label;
+      hint.textContent = "Tap Copy, then paste into your printer app.";
+      ta.value = tabs[idx].text;
+      setTimeout(function () {
+        ta.select();
+      }, 50);
+    }
+
+    tabBtns.forEach(function (b, i) {
+      b.onclick = function () {
+        switchTab(i);
+      };
+    });
+
+    btnRow.appendChild(copyBtn);
+    btnRow.appendChild(closeBtn);
+    box.appendChild(tabBar);
+    box.appendChild(title);
+    box.appendChild(hint);
+    box.appendChild(ta);
+    box.appendChild(btnRow);
+    overlay.appendChild(box);
+    overlay.onclick = function (e) {
+      if (e.target === overlay) overlay.remove();
+    };
+    document.body.appendChild(overlay);
+    switchTab(0);
+  }
+
   // ── Public print function ────────────────────────────────────────────────────
 
   async function printTxnReceipt(txn) {
     if (!txn) {
       showToast("No transaction data to print.", "warning");
       return;
+    }
+
+    // On mobile devices, use the Web Share API instead of QZ Tray
+    if (_isMobile()) {
+      return mobilePrintReceipt(txn);
     }
 
     const connected = await _ensureConnected();
@@ -766,6 +1226,8 @@
 
   // Expose to global scope (GAS iframe may wrap scripts in a local scope)
   window.printTxnReceipt = printTxnReceipt;
+  window.mobilePrintReceipt = mobilePrintReceipt;
+  window.mobileShareOrderSlip = mobileShareOrderSlip;
   window.changePrinter = changePrinter;
   window.changeSecondaryPrinter = changeSecondaryPrinter;
 </script>

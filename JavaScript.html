@@ -1573,6 +1573,33 @@
         }
       });
     }
+
+    const cashReceivedInput = document.getElementById(
+      "pay-input-cash-received",
+    );
+    if (cashReceivedInput) {
+      cashReceivedInput.addEventListener("input", function () {
+        if (document.getElementById("pay-type-select")?.value === "CASH") {
+          const due = getRemainingBalance();
+          const received = parseFloat(cashReceivedInput.value) || 0;
+          const change = Math.max(0, received - due);
+          const changeEl = document.getElementById("pay-input-cash-change");
+          if (changeEl)
+            changeEl.value =
+              "₱ " +
+              change.toLocaleString("en-PH", {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              });
+        }
+      });
+      cashReceivedInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          addPaymentToBucket();
+        }
+      });
+    }
   }
 
   function updateReceiptLive() {
@@ -1639,6 +1666,11 @@
             details = `${p.network || ""} ${p.mode !== "STRAIGHT" ? "(" + p.mode + ")" : ""}`;
           } else if (["GCASH", "PAYMAYA", "BANK"].includes(p.type)) {
             details = p.ref ? `Ref: ${p.ref}` : "";
+          } else if (p.type === "CASH") {
+            const received = Number(p.cashReceived) || Number(p.amount) || 0;
+            const change = Math.max(0, received - (Number(p.amount) || 0));
+            details = `Received: ₱ ${fmt(received)}`;
+            if (change > 0) details += ` · Change: ₱ ${fmt(change)}`;
           } else if (["VOUCHER", "STORE_CREDIT"].includes(p.type)) {
             details = p.code ? `Code: ${p.code}` : "";
           }
@@ -2675,6 +2707,9 @@
       accounted: [],
     };
 
+    const changeDue =
+      RETURN_CONTEXT === null ? getCashChangeDueFromBucket() : 0;
+
     PAYMENT_BUCKET.forEach((p) => {
       flatData.types.push(p.type);
       if (p.mode && p.mode !== "--") flatData.modes.push(p.mode);
@@ -2795,6 +2830,7 @@
         tenderedSplit: getSplit("tendered", flatData.tendered),
         creditSplit: getSplit("credit", flatData.credit),
         voucherSplit: getSplit("voucher", flatData.voucher),
+        changeDue: changeDue,
 
         // Use calculated discount (item-specific or proportional)
         discountSplit: itemDiscountValue,
@@ -3790,6 +3826,7 @@
       tendered: sum("tenderedSplit"),
       credit: sum("creditSplit"),
       voucher: sum("voucherSplit"),
+      changeDue: Number(r0.changeDue) || 0,
       discount: sum("discountSplit"),
       custName: r0.custName,
       custAddr: r0.custAddr,
@@ -4779,10 +4816,47 @@
     );
   });
 
+  // ── Mobile UI: swap Print/Printer buttons for Share button ──────────────────
+  window.addEventListener("DOMContentLoaded", function () {
+    const isMob = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (!isMob) return;
+    // Show mobile receipt + order slip buttons, hide desktop-only printer controls
+    var receiptBtn = document.getElementById("modal-receipt-btn");
+    var slipBtn = document.getElementById("modal-slip-btn");
+    var printBtn = document.getElementById("modal-print-btn");
+    var allBtns = document.querySelectorAll(
+      '[onclick="changePrinter()"], [onclick="changeSecondaryPrinter()"]',
+    );
+    if (receiptBtn) receiptBtn.classList.remove("hidden");
+    if (slipBtn) slipBtn.classList.remove("hidden");
+    if (printBtn) printBtn.classList.add("hidden");
+    allBtns.forEach(function (b) {
+      b.classList.add("hidden");
+    });
+  });
+
   // --- FIXED PAYMENT LOGIC ---
 
   let PAYMENT_BUCKET = [];
   let CART_TOTAL = 0;
+
+  function getPaymentGrandTotal() {
+    const globalDisc =
+      parseFloat(document.getElementById("fin-discount")?.value) || 0;
+    const isReturnMode = RETURN_CONTEXT !== null;
+    return isReturnMode
+      ? CART_TOTAL - globalDisc
+      : Math.max(0, CART_TOTAL - globalDisc);
+  }
+
+  function getCashChangeDueFromBucket() {
+    return PAYMENT_BUCKET.reduce((acc, p) => {
+      if (p.type !== "CASH") return acc;
+      const applied = Number(p.amount) || 0;
+      const received = Number(p.cashReceived) || applied;
+      return acc + Math.max(0, received - applied);
+    }, 0);
+  }
 
   function resetPaymentView() {
     // Reset payment bucket
@@ -4804,6 +4878,9 @@
     // Clear all payment input fields
     const paymentInputs = [
       "pay-input-amount",
+      "pay-input-cash-due",
+      "pay-input-cash-received",
+      "pay-input-cash-change",
       "pay-input-bank",
       "pay-input-bank-custom",
       "pay-input-mode",
@@ -4817,6 +4894,9 @@
       const input = document.getElementById(inputId);
       if (input) input.value = "";
     });
+
+    const cashChangeInput = document.getElementById("pay-input-cash-change");
+    if (cashChangeInput) cashChangeInput.value = "₱ 0.00";
 
     // Clear customer and transaction fields
     const customerInputs = [
@@ -4856,6 +4936,16 @@
       bucketBody.innerHTML =
         '<tr><td colspan="4" class="p-4 text-center text-gray-400 italic text-[10px]">No payments added yet.</td></tr>';
     }
+
+    const finChangeRow = document.getElementById("fin-change-row");
+    const finChangeDisplay = document.getElementById("fin-change-display");
+    if (finChangeRow) finChangeRow.classList.add("hidden");
+    if (finChangeDisplay) finChangeDisplay.innerText = "₱ 0.00";
+
+    const rChangeLine = document.getElementById("r-change-line");
+    const rChangeValue = document.getElementById("r-change-value");
+    if (rChangeLine) rChangeLine.classList.add("hidden");
+    if (rChangeValue) rChangeValue.innerText = "₱ 0.00";
   }
 
   function initPaymentView() {
@@ -4942,6 +5032,10 @@
 
     // 1. Reset: Hide ALL optional fields first
     const fieldIds = [
+      "field-amount-pay",
+      "field-cash-due",
+      "field-cash-received",
+      "field-cash-change",
       "field-bank",
       "field-bank-custom",
       "field-network",
@@ -4958,6 +5052,10 @@
 
     // Reset all input values when payment type changes
     const inputIds = [
+      "pay-input-amount",
+      "pay-input-cash-due",
+      "pay-input-cash-received",
+      "pay-input-cash-change",
       "pay-input-bank",
       "pay-input-bank-custom",
       "pay-input-mode",
@@ -4982,8 +5080,26 @@
 
     // 2. Show specific fields based on payment type
     if (type === "CASH") {
-      // No extra fields needed
+      ["field-cash-due", "field-cash-received", "field-cash-change"].forEach(
+        (id) => {
+          const el = document.getElementById(id);
+          if (el) el.classList.remove("hidden");
+        },
+      );
+
+      const due = getRemainingBalance();
+      const dueInput = document.getElementById("pay-input-cash-due");
+      const receivedInput = document.getElementById("pay-input-cash-received");
+      const changeInput = document.getElementById("pay-input-cash-change");
+      if (dueInput) dueInput.value = due > 0 ? due.toFixed(2) : "0.00";
+      if (receivedInput) {
+        receivedInput.value = "";
+        receivedInput.focus();
+      }
+      if (changeInput) changeInput.value = "₱ 0.00";
     } else if (type === "BANK TRANSFER") {
+      const amountField = document.getElementById("field-amount-pay");
+      if (amountField) amountField.classList.remove("hidden");
       if (document.getElementById("field-bank"))
         document.getElementById("field-bank").classList.remove("hidden");
       if (document.getElementById("field-ref"))
@@ -4991,27 +5107,38 @@
       if (document.getElementById("field-accounted"))
         document.getElementById("field-accounted").classList.remove("hidden");
     } else if (type === "QRPH") {
+      const amountField = document.getElementById("field-amount-pay");
+      if (amountField) amountField.classList.remove("hidden");
       if (document.getElementById("field-ref"))
         document.getElementById("field-ref").classList.remove("hidden");
     } else if (type === "CREDIT CARD") {
+      const amountField = document.getElementById("field-amount-pay");
+      if (amountField) amountField.classList.remove("hidden");
       ["field-mode", "field-network", "field-ref"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.classList.remove("hidden");
       });
     } else if (type === "DEBIT CARD") {
+      const amountField = document.getElementById("field-amount-pay");
+      if (amountField) amountField.classList.remove("hidden");
       ["field-network", "field-ref"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.classList.remove("hidden");
       });
     } else if (["VOUCHER", "STORE_CREDIT"].includes(type)) {
+      const amountField = document.getElementById("field-amount-pay");
+      if (amountField) amountField.classList.remove("hidden");
       const vEl = document.getElementById("field-voucher");
       if (vEl) vEl.classList.remove("hidden");
+    } else {
+      const amountField = document.getElementById("field-amount-pay");
+      if (amountField) amountField.classList.remove("hidden");
     }
 
     // 3. Auto-populate Amount
     try {
       const amountInput = document.getElementById("pay-input-amount");
-      if (amountInput) {
+      if (amountInput && type !== "CASH") {
         if (RETURN_CONTEXT && CART_TOTAL < 0) {
           // Refund mode: pre-fill with the remaining refund not yet recorded
           const refundDue = Math.abs(CART_TOTAL);
@@ -5060,9 +5187,19 @@
   // 3. Add to Bucket
   function addPaymentToBucket() {
     const type = document.getElementById("pay-type-select").value;
-    const amount = parseFloat(
-      document.getElementById("pay-input-amount").value,
-    );
+    const amountInputEl = document.getElementById("pay-input-amount");
+    const cashReceivedEl = document.getElementById("pay-input-cash-received");
+    const cashReceived = parseFloat(cashReceivedEl?.value);
+    let amount = parseFloat(amountInputEl?.value);
+    const remaining = getRemainingBalance();
+
+    if (type === "CASH") {
+      if (isNaN(cashReceived) || cashReceived <= 0) {
+        showToast("Please enter a valid amount received", "warning");
+        return;
+      }
+      amount = Math.min(cashReceived, remaining);
+    }
 
     if (!type || isNaN(amount) || amount <= 0) {
       showToast("Please enter a valid amount", "warning");
@@ -5070,12 +5207,11 @@
     }
 
     // Block adding payment if balance is already settled or amount exceeds remaining
-    const remaining = getRemainingBalance();
     if (remaining <= 0.5) {
       showToast("Balance is already settled", "warning");
       return;
     }
-    if (amount > remaining + 0.5) {
+    if (type !== "CASH" && amount > remaining + 0.5) {
       const fmt = (n) =>
         n.toLocaleString("en-PH", {
           minimumFractionDigits: 2,
@@ -5162,6 +5298,7 @@
       // Accounted is only visible for Bank Transfers, so use helper
       accounted: getValueIfVisible("field-accounted", "pay-input-accounted"),
       amount: amount,
+      cashReceived: type === "CASH" ? cashReceived : 0,
     });
 
     renderBucketTable();
@@ -5211,6 +5348,16 @@
         // Add Voucher Code (for Vouchers/Store Credit)
         if (p.code && p.code !== "--") {
           detailParts.push("Code: " + p.code);
+        }
+
+        // Add received/change details for cash
+        if (p.type === "CASH") {
+          const received = Number(p.cashReceived) || Number(p.amount) || 0;
+          const change = Math.max(0, received - (Number(p.amount) || 0));
+          detailParts.push("Received: ₱ " + formatPrice(received));
+          if (change > 0) {
+            detailParts.push("Change: ₱ " + formatPrice(change));
+          }
         }
 
         // Join with separator
@@ -5301,10 +5448,9 @@
       return;
     }
 
-    const grandTotal = isReturnMode
-      ? CART_TOTAL - globalDisc
-      : Math.max(0, CART_TOTAL - globalDisc);
+    const grandTotal = getPaymentGrandTotal();
     const remaining = grandTotal - totalPaid;
+    const changeDue = !isReturnMode ? getCashChangeDueFromBucket() : 0;
 
     const fmt = (n) =>
       n.toLocaleString("en-PH", {
@@ -5321,6 +5467,21 @@
     const btn = document.getElementById("btn-complete-txn");
     const payTypeSelect = document.getElementById("pay-type-select");
     const dynamicFields = document.getElementById("dynamic-payment-fields");
+    const finChangeRow = document.getElementById("fin-change-row");
+    const finChangeDisplay = document.getElementById("fin-change-display");
+    const rChangeLine = document.getElementById("r-change-line");
+    const rChangeValue = document.getElementById("r-change-value");
+
+    if (finChangeDisplay) finChangeDisplay.innerText = "₱ " + fmt(changeDue);
+    if (rChangeValue) rChangeValue.innerText = "₱ " + fmt(changeDue);
+    if (finChangeRow) {
+      if (changeDue > 0) finChangeRow.classList.remove("hidden");
+      else finChangeRow.classList.add("hidden");
+    }
+    if (rChangeLine) {
+      if (changeDue > 0) rChangeLine.classList.remove("hidden");
+      else rChangeLine.classList.add("hidden");
+    }
 
     if (balanceEl) {
       if (isReturnMode && grandTotal < 0) {
@@ -5349,6 +5510,17 @@
           if (btn) btn.disabled = true;
           if (payTypeSelect) payTypeSelect.disabled = false;
         }
+      } else if (changeDue > 0) {
+        if (balanceLabelEl) balanceLabelEl.innerText = "Change Due";
+        balanceEl.innerText = "₱ " + fmt(changeDue);
+        balanceEl.classList.remove("text-red-500");
+        balanceEl.classList.add("text-green-500");
+        if (btn) btn.disabled = false;
+        if (payTypeSelect) {
+          payTypeSelect.disabled = true;
+          payTypeSelect.value = "";
+        }
+        if (dynamicFields) dynamicFields.classList.add("hidden");
       } else if (isReturnMode && grandTotal >= 0 && remaining <= 0.5) {
         // Exchange with balance paid
         if (balanceLabelEl) balanceLabelEl.innerText = "Remaining Balance";

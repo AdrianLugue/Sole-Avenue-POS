@@ -1417,6 +1417,24 @@
               <span class="hidden sm:inline">Print</span>
             </button>
             <button
+              id="modal-receipt-btn"
+              onclick="mobilePrintReceipt(_modalTxn)"
+              title="Print receipt"
+              class="hidden bg-white/10 hover:bg-white/20 p-2 rounded-full transition flex items-center gap-1.5 text-xs font-semibold px-3"
+            >
+              <i class="fa-solid fa-receipt text-sm"></i>
+              <span class="hidden sm:inline">Receipt</span>
+            </button>
+            <button
+              id="modal-slip-btn"
+              onclick="mobileShareOrderSlip(_modalTxn)"
+              title="Print order slip"
+              class="hidden bg-white/10 hover:bg-white/20 p-2 rounded-full transition flex items-center gap-1.5 text-xs font-semibold px-3"
+            >
+              <i class="fa-solid fa-clipboard-list text-sm"></i>
+              <span class="hidden sm:inline">Order</span>
+            </button>
+            <button
               onclick="changePrinter()"
               title="Change primary printer"
               class="bg-white/10 hover:bg-white/20 p-2 rounded-full transition flex items-center gap-1.5 text-xs font-semibold px-3"
@@ -2880,7 +2898,7 @@
                     id="dynamic-payment-fields"
                     class="hidden grid grid-cols-1 lg:grid-cols-2 gap-3 bg-gray-50 p-3 rounded-xl border border-gray-100 mt-3"
                   >
-                    <div class="col-span-2 lg:col-span-2">
+                    <div id="field-amount-pay" class="col-span-2 lg:col-span-2">
                       <label
                         class="block text-[9px] font-bold text-gray-400 uppercase mb-1 ml-1"
                         >Amount to Pay</label
@@ -2889,6 +2907,48 @@
                         type="number"
                         id="pay-input-amount"
                         class="w-full bg-white border border-gray-200 rounded-lg py-2 px-4 text-2xl font-mono-receipt font-bold focus:border-black outline-none"
+                      />
+                    </div>
+                    <div
+                      id="field-cash-due"
+                      class="hidden col-span-2 lg:col-span-1"
+                    >
+                      <label
+                        class="block text-[9px] font-bold text-gray-400 uppercase mb-1 ml-1"
+                        >Amount Due</label
+                      >
+                      <input
+                        type="number"
+                        id="pay-input-cash-due"
+                        readonly
+                        class="w-full bg-gray-100 border border-gray-200 rounded-lg py-2 px-3 text-sm font-mono-receipt font-bold text-gray-700 cursor-not-allowed"
+                      />
+                    </div>
+                    <div
+                      id="field-cash-received"
+                      class="hidden col-span-2 lg:col-span-1"
+                    >
+                      <label
+                        class="block text-[9px] font-bold text-gray-400 uppercase mb-1 ml-1"
+                        >Amount Received</label
+                      >
+                      <input
+                        type="number"
+                        id="pay-input-cash-received"
+                        class="w-full bg-white border border-gray-200 rounded-lg py-2 px-3 text-sm font-mono-receipt font-bold focus:border-black outline-none"
+                      />
+                    </div>
+                    <div id="field-cash-change" class="hidden col-span-2">
+                      <label
+                        class="block text-[9px] font-bold text-gray-400 uppercase mb-1 ml-1"
+                        >Change</label
+                      >
+                      <input
+                        type="text"
+                        id="pay-input-cash-change"
+                        value="₱ 0.00"
+                        readonly
+                        class="w-full bg-gray-100 border border-gray-200 rounded-lg py-2 px-3 text-sm font-mono-receipt font-bold text-green-600 cursor-not-allowed"
                       />
                     </div>
                     <div id="field-bank" class="hidden col-span-1">
@@ -3101,6 +3161,19 @@
                       >
                         ₱ 0.00
                       </div>
+                      <div id="fin-change-row" class="hidden mt-1">
+                        <p
+                          class="text-[9px] font-bold text-green-600 uppercase"
+                        >
+                          Change Due
+                        </p>
+                        <div
+                          id="fin-change-display"
+                          class="text-lg font-bold font-mono-receipt text-green-600"
+                        >
+                          ₱ 0.00
+                        </div>
+                      </div>
                     </div>
                   </div>
                   <div>
@@ -3214,6 +3287,15 @@
                   <div class="text-gray-400 italic text-center">
                     No payments yet
                   </div>
+                </div>
+                <div
+                  id="r-change-line"
+                  class="hidden flex justify-between text-green-600 mt-1"
+                >
+                  <span class="font-bold">Change:</span>
+                  <span id="r-change-value" class="font-mono-receipt font-bold"
+                    >₱ 0.00</span
+                  >
                 </div>
               </div>
               <div
